@@ -37,7 +37,7 @@ jobs:
           assert.equal(process.env.GITHUB_REF_NAME, 'stage/v' + m.version)
           assert.equal(m.bytes, exe.length)
           assert.equal(m.sha256, createHash('sha256').update(exe).digest('hex'))
-          const data = ['JajaeNote/windows/amd64', m.version, m.bytes, m.sha256].join('\n')
+          const data = ['JajaeNote/windows/amd64', m.version, m.bytes, m.sha256, ''].join('\n')
           const key = {kty:'OKP', crv:'Ed25519', x: Buffer.from('X/MvK5TbNN0deYCfBWOaaasKdxX+iU2M+sXEiLUFJVo=', 'base64').toString('base64url')}
           assert(verify(null, Buffer.from(data), {key, format:'jwk'}, Buffer.from(m.signature, 'base64')))
           JS
