@@ -1,0 +1,66 @@
+name: Publish Windows download
+on:
+  push:
+    branches: ['stage/v*']
+permissions:
+  contents: write
+concurrency:
+  group: publish-windows
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'OldHama/JajaeNote-Releases' && github.event.created
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check signed version and package
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^stage/v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("JajaeNote-Windows-x64.zip") as z:
+              assert sorted(z.namelist()) == ["JajaeNote.exe", "THIRD-PARTY.txt", "사용안내.txt"]
+              assert sum(f.file_size for f in z.infolist()) <= 100 * 1024**2
+              assert z.testzip() is None
+              z.extract("JajaeNote.exe")
+          PY
+          node <<'JS'
+          const { readFileSync } = require('node:fs')
+          const { createHash, verify } = require('node:crypto')
+          const assert = require('node:assert/strict')
+          const m = JSON.parse(readFileSync('update.json', 'utf8'))
+          const exe = readFileSync('JajaeNote.exe')
+          assert.equal(process.env.GITHUB_REF_NAME, 'stage/v' + m.version)
+          assert.equal(m.bytes, exe.length)
+          assert.equal(m.sha256, createHash('sha256').update(exe).digest('hex'))
+          const data = ['JajaeNote/windows/amd64', m.version, m.bytes, m.sha256].join('\n')
+          const key = {kty:'OKP', crv:'Ed25519', x: Buffer.from('X/MvK5TbNN0deYCfBWOaaasKdxX+iU2M+sXEiLUFJVo=', 'base64').toString('base64url')}
+          assert(verify(null, Buffer.from(data), {key, format:'jwk'}, Buffer.from(m.signature, 'base64')))
+          JS
+      - name: Publish only distribution files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#stage/}"
+          latest=$(gh release list --limit 100 --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          if [[ -n "$latest" ]]; then
+            [[ "$latest" != "$tag" && "$(printf '%s\n' "$latest" "$tag" | sort -V | tail -1)" == "$tag" ]]
+          fi
+          gh release create "$tag" --target main --latest \
+            --title "자재노트 $tag · Windows x64" \
+            --notes "Windows 10/11 x64용입니다. **[ZIP 다운로드](https://github.com/OldHama/JajaeNote-Releases/releases/download/$tag/JajaeNote-Windows-x64.zip)** 후 압축을 풀고 JajaeNote.exe를 실행하세요. 로그인 없이 자동 업데이트됩니다." \
+            JajaeNote-Windows-x64.zip JajaeNote.exe update.json
+      - name: Remove delivery branch
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^stage/v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$GITHUB_REF_NAME"
